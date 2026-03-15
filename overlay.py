@@ -28,6 +28,7 @@ class OverlayWidget(QWidget):
         self._ocr_results = ocr_results
         self._translations = translations
         self._vertical = vertical
+        self._visible_flag = True  # 控制是否顯示覆蓋層
 
         self._setup_window()
         self._setup_tracking_timer()
@@ -42,7 +43,6 @@ class OverlayWidget(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
-        # 初始位置與大小
         self._sync_position()
         self.show()
         self._apply_click_through()
@@ -57,15 +57,25 @@ class OverlayWidget(QWidget):
             ex_style | win32con.WS_EX_TRANSPARENT | win32con.WS_EX_LAYERED,
         )
 
-    def show_overlay(self):
-        """顯示覆蓋層並重新套用點擊穿透。"""
-        self.show()
-        self._apply_click_through()
+    @property
+    def visible_flag(self) -> bool:
+        return self._visible_flag
+
+    def set_visible_flag(self, visible: bool):
+        """設定顯示/隱藏 flag，實際控制覆蓋層可見性。"""
+        self._visible_flag = visible
+        if visible:
+            self.show()
+            self._apply_click_through()
+        else:
+            self.hide()
 
     def _sync_position(self) -> bool:
-        """同步覆蓋層位置到目標視窗，回傳 False 表示目標視窗已關閉/最小化。"""
+        """同步覆蓋層位置到目標視窗，回傳 False 表示目標視窗已關閉。"""
         if not win32gui.IsWindow(self._hwnd):
             return False
+
+        # 最小化時隱藏，但不改變 flag
         if win32gui.IsIconic(self._hwnd):
             self.hide()
             return True
@@ -82,12 +92,15 @@ class OverlayWidget(QWidget):
             return False
 
         self.setGeometry(left, top, width, height)
-        if not self.isVisible():
+
+        # 只有 flag 為 True 且視窗未最小化時才顯示
+        if self._visible_flag and not self.isVisible():
             self.show()
+            self._apply_click_through()
+
         return True
 
     def _setup_tracking_timer(self):
-        """每 100ms 追蹤目標視窗。"""
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._on_track)
         self._timer.start(config.OVERLAY_TRACK_INTERVAL)
@@ -97,15 +110,13 @@ class OverlayWidget(QWidget):
             self.close()
 
     def _fit_font_size(self, text: str, box_w: float, box_h: float) -> QFont:
-        """計算能塞進框體的最大字型大小。"""
         font_size = min(config.OVERLAY_MAX_FONT_SIZE, int(box_h * 0.8))
         font = QFont(config.OVERLAY_FONT_FAMILY, font_size)
 
         while font_size > config.OVERLAY_MIN_FONT_SIZE:
             fm = QFontMetrics(font)
             if self._vertical:
-                # 垂直排列：每個字一行，寬度取單字寬，高度取總行高
-                char_w = fm.horizontalAdvance("國")  # 用全形字測量
+                char_w = fm.horizontalAdvance("國")
                 char_h = fm.height()
                 total_h = char_h * len(text)
                 if char_w <= box_w and total_h <= box_h:
@@ -124,7 +135,6 @@ class OverlayWidget(QWidget):
         return font
 
     def paintEvent(self, event):
-        """繪製翻譯文字於對應位置。"""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -151,20 +161,18 @@ class OverlayWidget(QWidget):
             painter.setPen(pen)
 
             if self._vertical:
-                # 垂直排列：逐字由上而下繪製，居中於框體
                 fm = QFontMetrics(font)
                 char_h = fm.height()
                 char_w = fm.horizontalAdvance("國")
                 total_h = char_h * len(translation)
 
-                # 垂直居中起始 y，水平居中 x
                 start_y = ocr_result.y - pad + (box_h - total_h) / 2
                 center_x = ocr_result.x - pad + (box_w - char_w) / 2
 
                 for j, ch in enumerate(translation):
                     cy = start_y + j * char_h
                     ch_w = fm.horizontalAdvance(ch)
-                    cx = center_x + (char_w - ch_w) / 2  # 每字水平微調居中
+                    cx = center_x + (char_w - ch_w) / 2
                     painter.drawText(QRectF(cx, cy, char_w, char_h),
                                      Qt.AlignmentFlag.AlignCenter, ch)
             else:
@@ -177,6 +185,5 @@ class OverlayWidget(QWidget):
         painter.end()
 
     def close_overlay(self):
-        """關閉覆蓋層。"""
         self._timer.stop()
         self.close()

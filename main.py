@@ -409,17 +409,17 @@ class MainWindow(QMainWindow):
         log.error(msg)
         self._statusbar.showMessage(msg)
 
-    # --- Toggle 覆蓋層顯示/隱藏 ---
+    # --- 覆蓋層顯示/隱藏 ---
 
     def _on_toggle_overlay(self):
+        """Toggle 覆蓋層的 visible flag。"""
         if self._overlay is None:
             return
-        if self._overlay.isVisible():
-            self._overlay.hide()
-            self._statusbar.showMessage("覆蓋層已隱藏")
-        else:
-            self._overlay.show_overlay()
-            self._statusbar.showMessage("覆蓋層已顯示")
+        new_state = not self._overlay.visible_flag
+        self._overlay.set_visible_flag(new_state)
+        self._statusbar.showMessage(
+            "覆蓋層已顯示" if new_state else "覆蓋層已隱藏"
+        )
 
     def _close_overlay(self):
         if self._overlay is not None:
