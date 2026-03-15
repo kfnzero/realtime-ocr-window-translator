@@ -85,9 +85,4 @@ def capture_window(hwnd: int) -> Optional[Image.Image]:
         screenshot = sct.grab(monitor)
         img = Image.frombytes("RGB", screenshot.size, screenshot.rgb)
 
-    # 儲存截圖供 debug
-    debug_path = "debug_capture.png"
-    img.save(debug_path)
-    log.info("截圖已儲存: %s (%dx%d)", debug_path, img.width, img.height)
-
     return img

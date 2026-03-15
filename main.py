@@ -14,6 +14,9 @@ except Exception:
     except Exception:
         pass
 
+# PyTorch 必須在 PyQt6 之前載入，否則 DLL 搜尋路徑衝突導致 c10.dll 載入失敗
+import torch  # noqa: F401
+
 import keyboard
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -42,23 +45,24 @@ _fh.setFormatter(_fmt)
 log.addHandler(_fh)
 
 from capture import capture_window, enum_visible_windows
+from ocr_engine import OcrEngine
 from overlay import OverlayWidget
-from translator import TranslateResult, ocr_and_translate
+from translator import translate_batch
 
-# 截圖暫存路徑
 CAPTURE_PATH = "debug_capture.png"
 
 
 class TranslateWorker(QThread):
-    """在背景執行截圖 → Claude OCR+翻譯的工作執行緒。"""
+    """在背景執行截圖 → CRAFT偵測 → MangaOCR辨識 → Claude翻譯。"""
 
-    finished = pyqtSignal(int, list)  # hwnd, list[TranslateResult]
+    finished = pyqtSignal(int, list, list)  # hwnd, ocr_results, translations
     error = pyqtSignal(str)
     status_update = pyqtSignal(str)
 
-    def __init__(self, hwnd: int):
+    def __init__(self, hwnd: int, ocr_engine: OcrEngine):
         super().__init__()
         self._hwnd = hwnd
+        self._ocr_engine = ocr_engine
 
     def run(self):
         try:
@@ -72,30 +76,31 @@ class TranslateWorker(QThread):
                 self.error.emit(msg)
                 return
 
-            # 儲存截圖供 Claude 讀取及 debug
             image.save(CAPTURE_PATH)
             log.info("截圖已儲存: %s (%dx%d)", CAPTURE_PATH, image.width, image.height)
 
-            # 2. Claude OCR + 翻譯
-            self.status_update.emit("Claude 辨識+翻譯中...")
-            log.info("送出圖片給 Claude 進行 OCR + 翻譯")
-            results = ocr_and_translate(CAPTURE_PATH)
-
-            if not results:
+            # 2. CRAFT 偵測 + MangaOCR 辨識
+            self.status_update.emit("文字偵測+辨識中...")
+            ocr_results = self._ocr_engine.recognize(image)
+            if not ocr_results:
                 msg = "未偵測到任何文字"
                 log.warning(msg)
                 self.error.emit(msg)
                 return
 
-            log.info("取得 %d 筆翻譯結果", len(results))
-            for i, r in enumerate(results):
-                log.debug("  [%d] (%d,%d %dx%d) %s → %s",
-                          i, r.x, r.y, r.w, r.h, r.original, r.translation)
+            log.info("辨識到 %d 段文字", len(ocr_results))
+            self._save_debug(image, ocr_results)
 
-            # 儲存 debug 圖
-            self._save_debug(image, results)
+            # 3. Claude 翻譯
+            texts = [r.text for r in ocr_results]
+            self.status_update.emit(f"翻譯 {len(texts)} 段文字中...")
+            log.info("開始翻譯 %d 段文字", len(texts))
+            translations = translate_batch(texts)
+            log.info("翻譯完成")
+            for i, (src, dst) in enumerate(zip(texts, translations)):
+                log.debug("  [%d] %s → %s", i, src, dst)
 
-            self.finished.emit(self._hwnd, results)
+            self.finished.emit(self._hwnd, ocr_results, translations)
 
         except Exception as e:
             msg = f"錯誤：{e}"
@@ -103,14 +108,14 @@ class TranslateWorker(QThread):
             self.error.emit(msg)
 
     @staticmethod
-    def _save_debug(image, results: list[TranslateResult]):
-        """在截圖上繪製翻譯結果位置並儲存。"""
+    def _save_debug(image, ocr_results):
+        """在截圖上繪製偵測結果並儲存。"""
         from PIL import ImageDraw
         debug_img = image.copy()
         draw = ImageDraw.Draw(debug_img)
-        for i, r in enumerate(results):
+        for i, r in enumerate(ocr_results):
             draw.rectangle([r.x, r.y, r.x + r.w, r.y + r.h], outline="red", width=2)
-            draw.text((r.x, r.y - 14), f"[{i}] {r.translation}", fill="red")
+            draw.text((r.x, r.y - 14), f"[{i}] {r.text}", fill="red")
         debug_img.save("debug_ocr.png")
         log.info("OCR debug 圖已儲存: debug_ocr.png")
 
@@ -119,9 +124,11 @@ class MainWindow(QMainWindow):
     """主視窗：視窗選擇 + 狀態列。"""
 
     _trigger_translate = pyqtSignal()
+    _trigger_close_overlay = pyqtSignal()
 
     def __init__(self):
         super().__init__()
+        self._ocr_engine = OcrEngine()
         self._overlay: OverlayWidget | None = None
         self._worker: TranslateWorker | None = None
         self._windows: list[tuple[int, str]] = []
@@ -166,7 +173,6 @@ class MainWindow(QMainWindow):
         self._statusbar.showMessage("就緒")
 
     def _refresh_windows(self):
-        """重新列舉可見視窗。"""
         self._windows = enum_visible_windows()
         self._combo.clear()
         my_hwnd = int(self.winId()) if self.isVisible() else 0
@@ -177,10 +183,10 @@ class MainWindow(QMainWindow):
             self._combo.addItem(display, userData=hwnd)
 
     def _register_hotkeys(self):
-        """註冊全域快捷鍵。"""
         self._trigger_translate.connect(self._on_translate_triggered)
+        self._trigger_close_overlay.connect(self._close_overlay)
         keyboard.add_hotkey(config.HOTKEY_TRANSLATE, self._on_hotkey_translate)
-        keyboard.add_hotkey(config.HOTKEY_CLOSE_OVERLAY, self._close_overlay)
+        keyboard.add_hotkey(config.HOTKEY_CLOSE_OVERLAY, lambda: self._trigger_close_overlay.emit())
 
     def _on_hotkey_translate(self):
         self._trigger_translate.emit()
@@ -198,17 +204,16 @@ class MainWindow(QMainWindow):
         if self._worker is not None and self._worker.isRunning():
             return
 
-        self._worker = TranslateWorker(hwnd)
+        self._worker = TranslateWorker(hwnd, self._ocr_engine)
         self._worker.finished.connect(self._on_translate_done)
         self._worker.error.connect(self._on_translate_error)
         self._worker.status_update.connect(self._statusbar.showMessage)
         self._worker.start()
 
-    def _on_translate_done(self, hwnd: int, results: list):
-        """翻譯完成，顯示覆蓋層。"""
+    def _on_translate_done(self, hwnd: int, ocr_results: list, translations: list):
         self._close_overlay()
-        self._overlay = OverlayWidget(hwnd, results)
-        self._statusbar.showMessage(f"翻譯完成，顯示 {len(results)} 段翻譯")
+        self._overlay = OverlayWidget(hwnd, ocr_results, translations)
+        self._statusbar.showMessage(f"翻譯完成，顯示 {len(translations)} 段翻譯")
 
     def _on_translate_error(self, msg: str):
         log.error(msg)
@@ -222,6 +227,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._close_overlay()
+        self._ocr_engine.cleanup()
         keyboard.unhook_all()
         event.accept()
 

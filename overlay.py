@@ -10,16 +10,17 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 
 import config
-from translator import TranslateResult
+from ocr_engine import OcrResult
 
 
 class OverlayWidget(QWidget):
     """透明點擊穿透的覆蓋層，顯示翻譯結果於對應位置。"""
 
-    def __init__(self, hwnd: int, results: list[TranslateResult]):
+    def __init__(self, hwnd: int, ocr_results: list[OcrResult], translations: list[str]):
         super().__init__()
         self._hwnd = hwnd
-        self._results = results
+        self._ocr_results = ocr_results
+        self._translations = translations
 
         self._setup_window()
         self._setup_tracking_timer()
@@ -91,26 +92,29 @@ class OverlayWidget(QWidget):
         pen = QPen(text_color)
         painter.setPen(pen)
 
-        for r in self._results:
-            if not r.translation:
+        for ocr_result, translation in zip(self._ocr_results, self._translations):
+            if not translation:
                 continue
 
             # 自適應字型大小
             font_size = max(
                 config.OVERLAY_MIN_FONT_SIZE,
-                min(config.OVERLAY_MAX_FONT_SIZE, int(r.h * 0.8)),
+                min(config.OVERLAY_MAX_FONT_SIZE, int(ocr_result.h * 0.8)),
             )
             font = QFont(config.OVERLAY_FONT_FAMILY, font_size)
             painter.setFont(font)
 
             # 繪製半透明背景
             pad = config.OVERLAY_PADDING
-            rect = QRectF(r.x - pad, r.y - pad, r.w + pad * 2, r.h + pad * 2)
+            rect = QRectF(
+                ocr_result.x - pad, ocr_result.y - pad,
+                ocr_result.w + pad * 2, ocr_result.h + pad * 2,
+            )
             painter.fillRect(rect, bg_color)
 
             # 繪製翻譯文字
             painter.setPen(pen)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, r.translation)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, translation)
 
         painter.end()
 
