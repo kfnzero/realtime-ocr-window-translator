@@ -1,0 +1,25 @@
+"""設定管理"""
+
+# 快捷鍵
+HOTKEY_TRANSLATE = "ctrl+alt+f8"
+HOTKEY_CLOSE_OVERLAY = "ctrl+alt+f9"
+
+# OCR 設定
+SOURCE_LANG = "ja"  # 日文
+OCR_LANGUAGES = ["ja"]
+OCR_CONFIDENCE_THRESHOLD = 0.3
+
+# 翻譯設定
+TARGET_LANG = "繁體中文"
+SOURCE_LANG_NAME = "日文"
+
+# 覆蓋層樣式
+OVERLAY_BG_COLOR = (0, 0, 0, 180)  # 半透明黑底 RGBA
+OVERLAY_TEXT_COLOR = (255, 255, 255)  # 白字
+OVERLAY_FONT_FAMILY = "Microsoft JhengHei"  # 微軟正黑體
+OVERLAY_MIN_FONT_SIZE = 10
+OVERLAY_MAX_FONT_SIZE = 48
+OVERLAY_PADDING = 2
+
+# 覆蓋層追蹤間隔 (ms)
+OVERLAY_TRACK_INTERVAL = 100
