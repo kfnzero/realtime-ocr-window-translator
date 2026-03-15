@@ -60,15 +60,27 @@ def get_window_rect(hwnd: int) -> Optional[tuple[int, int, int, int]]:
         ctypes.sizeof(rect),
     )
     if hr != 0:
-        # fallback to GetWindowRect
         r = win32gui.GetWindowRect(hwnd)
         return r
     return (rect.left, rect.top, rect.right, rect.bottom)
 
 
+def get_client_rect(hwnd: int) -> Optional[tuple[int, int, int, int]]:
+    """取得視窗客戶區域（不含標題列和邊框）的螢幕座標。"""
+    try:
+        # GetClientRect 回傳相對於客戶區域的座標 (0, 0, w, h)
+        cl, ct, cr, cb = win32gui.GetClientRect(hwnd)
+        # ClientToScreen 轉換左上角為螢幕座標
+        left, top = win32gui.ClientToScreen(hwnd, (cl, ct))
+        right, bottom = win32gui.ClientToScreen(hwnd, (cr, cb))
+        return (left, top, right, bottom)
+    except Exception:
+        return get_window_rect(hwnd)
+
+
 def capture_window(hwnd: int) -> Optional[Image.Image]:
-    """截取指定視窗的畫面，回傳 PIL.Image。"""
-    rect = get_window_rect(hwnd)
+    """截取指定視窗的客戶區域（不含標題列），回傳 PIL.Image。"""
+    rect = get_client_rect(hwnd)
     if rect is None:
         return None
 

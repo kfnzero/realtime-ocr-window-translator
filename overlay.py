@@ -56,8 +56,8 @@ class OverlayWidget(QWidget):
             self.hide()
             return True
 
-        from capture import get_window_rect
-        rect = get_window_rect(self._hwnd)
+        from capture import get_client_rect
+        rect = get_client_rect(self._hwnd)
         if rect is None:
             return False
 
