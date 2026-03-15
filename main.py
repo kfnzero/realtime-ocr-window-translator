@@ -61,7 +61,7 @@ from capture import capture_window, enum_visible_windows, get_foreground_window
 from ocr_engine import OcrEngine
 from overlay import OverlayWidget
 from spinner import SpinnerWidget
-from translator import translate_batch
+from translator import detect_content_area, translate_batch
 
 
 class HotkeyEdit(QWidget):
@@ -150,10 +150,11 @@ class TranslateWorker(QThread):
     error = pyqtSignal(str)
     status_update = pyqtSignal(str)
 
-    def __init__(self, hwnd: int, ocr_engine: OcrEngine):
+    def __init__(self, hwnd: int, ocr_engine: OcrEngine, smart_crop: bool = True):
         super().__init__()
         self._hwnd = hwnd
         self._ocr_engine = ocr_engine
+        self._smart_crop = smart_crop
 
     def run(self):
         try:
@@ -173,8 +174,32 @@ class TranslateWorker(QThread):
             image.save(capture_path)
             log.info("截圖已儲存: %s (%dx%d)", capture_path, image.width, image.height)
 
+            # 智慧裁切：讓 Claude 判斷主要內容區域，裁切掉瀏覽器 UI
+            crop_offset_x, crop_offset_y = 0, 0
+            area = None
+            if self._smart_crop:
+                self.status_update.emit("分析內容區域...")
+                area = detect_content_area(capture_path, image.width, image.height)
+            if area:
+                cx, cy, cw, ch = area
+                log.info("內容區域: x=%d y=%d w=%d h=%d", cx, cy, cw, ch)
+                cropped = image.crop((cx, cy, cx + cw, cy + ch))
+                crop_path = os.path.join(config.DEBUG_DIR, f"{ts}_cropped.png")
+                cropped.save(crop_path)
+                log.info("裁切後圖片: %s (%dx%d)", crop_path, cropped.width, cropped.height)
+                crop_offset_x, crop_offset_y = cx, cy
+                image = cropped
+            else:
+                log.info("使用完整截圖（未偵測到需裁切的區域）")
+
             self.status_update.emit("文字偵測+辨識中...")
             ocr_results = self._ocr_engine.recognize(image)
+
+            # 將裁切後的座標補回原始截圖座標系
+            if crop_offset_x or crop_offset_y:
+                for r in ocr_results:
+                    r.x += crop_offset_x
+                    r.y += crop_offset_y
             if not ocr_results:
                 msg = "未偵測到任何文字"
                 log.warning(msg)
@@ -262,6 +287,11 @@ class MainWindow(QMainWindow):
         self._chk_auto_focus.setChecked(True)
         self._chk_auto_focus.toggled.connect(self._on_mode_changed)
         mode_row.addWidget(self._chk_auto_focus)
+
+        self._chk_smart_crop = QCheckBox("智慧裁切（自動排除瀏覽器 UI）")
+        self._chk_smart_crop.setChecked(True)
+        mode_row.addWidget(self._chk_smart_crop)
+
         mode_row.addStretch()
         layout.addLayout(mode_row)
 
@@ -386,7 +416,10 @@ class MainWindow(QMainWindow):
         # 顯示載入動畫
         self._spinner.show_spinner("截圖中...")
 
-        self._worker = TranslateWorker(hwnd, self._ocr_engine)
+        self._worker = TranslateWorker(
+            hwnd, self._ocr_engine,
+            smart_crop=self._chk_smart_crop.isChecked(),
+        )
         self._worker.finished.connect(self._on_translate_done)
         self._worker.error.connect(self._on_translate_error)
         self._worker.status_update.connect(self._on_status_update)
