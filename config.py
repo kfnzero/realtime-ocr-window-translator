@@ -1,8 +1,8 @@
 """設定管理"""
 
-# 快捷鍵
-HOTKEY_TRANSLATE = "ctrl+alt+f8"
-HOTKEY_CLOSE_OVERLAY = "ctrl+alt+f9"
+# 快捷鍵預設值
+DEFAULT_HOTKEY_TRANSLATE = "ctrl+alt+f8"
+DEFAULT_HOTKEY_TOGGLE = "ctrl+alt+f9"
 
 # CRAFT 文字偵測參數
 CRAFT_TEXT_THRESHOLD = 0.7
@@ -24,3 +24,10 @@ OVERLAY_PADDING = 2
 
 # 覆蓋層追蹤間隔 (ms)
 OVERLAY_TRACK_INTERVAL = 100
+
+# 載入動畫
+SPINNER_SIZE = 48
+SPINNER_MARGIN = 20
+
+# Debug 目錄
+DEBUG_DIR = "ocr_debug"

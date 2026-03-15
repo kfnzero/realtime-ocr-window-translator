@@ -6,7 +6,7 @@ import win32con
 import win32gui
 
 from PyQt6.QtCore import Qt, QTimer, QRectF
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 
 import config
@@ -16,11 +16,18 @@ from ocr_engine import OcrResult
 class OverlayWidget(QWidget):
     """透明點擊穿透的覆蓋層，顯示翻譯結果於對應位置。"""
 
-    def __init__(self, hwnd: int, ocr_results: list[OcrResult], translations: list[str]):
+    def __init__(
+        self,
+        hwnd: int,
+        ocr_results: list[OcrResult],
+        translations: list[str],
+        vertical: bool = True,
+    ):
         super().__init__()
         self._hwnd = hwnd
         self._ocr_results = ocr_results
         self._translations = translations
+        self._vertical = vertical
 
         self._setup_window()
         self._setup_tracking_timer()
@@ -38,8 +45,10 @@ class OverlayWidget(QWidget):
         # 初始位置與大小
         self._sync_position()
         self.show()
+        self._apply_click_through()
 
-        # 設定點擊穿透 (Win32)
+    def _apply_click_through(self):
+        """設定點擊穿透 (Win32)，每次 show 後都需要重新套用。"""
         hwnd_overlay = int(self.winId())
         ex_style = ctypes.windll.user32.GetWindowLongW(hwnd_overlay, win32con.GWL_EXSTYLE)
         ctypes.windll.user32.SetWindowLongW(
@@ -47,6 +56,11 @@ class OverlayWidget(QWidget):
             win32con.GWL_EXSTYLE,
             ex_style | win32con.WS_EX_TRANSPARENT | win32con.WS_EX_LAYERED,
         )
+
+    def show_overlay(self):
+        """顯示覆蓋層並重新套用點擊穿透。"""
+        self.show()
+        self._apply_click_through()
 
     def _sync_position(self) -> bool:
         """同步覆蓋層位置到目標視窗，回傳 False 表示目標視窗已關閉/最小化。"""
@@ -82,6 +96,33 @@ class OverlayWidget(QWidget):
         if not self._sync_position():
             self.close()
 
+    def _fit_font_size(self, text: str, box_w: float, box_h: float) -> QFont:
+        """計算能塞進框體的最大字型大小。"""
+        font_size = min(config.OVERLAY_MAX_FONT_SIZE, int(box_h * 0.8))
+        font = QFont(config.OVERLAY_FONT_FAMILY, font_size)
+
+        while font_size > config.OVERLAY_MIN_FONT_SIZE:
+            fm = QFontMetrics(font)
+            if self._vertical:
+                # 垂直排列：每個字一行，寬度取單字寬，高度取總行高
+                char_w = fm.horizontalAdvance("國")  # 用全形字測量
+                char_h = fm.height()
+                total_h = char_h * len(text)
+                if char_w <= box_w and total_h <= box_h:
+                    break
+            else:
+                text_rect = fm.boundingRect(
+                    0, 0, int(box_w), int(box_h),
+                    Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                    text,
+                )
+                if text_rect.width() <= box_w and text_rect.height() <= box_h:
+                    break
+            font_size -= 1
+            font = QFont(config.OVERLAY_FONT_FAMILY, font_size)
+
+        return font
+
     def paintEvent(self, event):
         """繪製翻譯文字於對應位置。"""
         painter = QPainter(self)
@@ -90,31 +131,48 @@ class OverlayWidget(QWidget):
         bg_color = QColor(*config.OVERLAY_BG_COLOR)
         text_color = QColor(*config.OVERLAY_TEXT_COLOR)
         pen = QPen(text_color)
-        painter.setPen(pen)
 
         for ocr_result, translation in zip(self._ocr_results, self._translations):
             if not translation:
                 continue
 
-            # 自適應字型大小
-            font_size = max(
-                config.OVERLAY_MIN_FONT_SIZE,
-                min(config.OVERLAY_MAX_FONT_SIZE, int(ocr_result.h * 0.8)),
-            )
-            font = QFont(config.OVERLAY_FONT_FAMILY, font_size)
+            pad = config.OVERLAY_PADDING
+            box_w = ocr_result.w + pad * 2
+            box_h = ocr_result.h + pad * 2
+
+            font = self._fit_font_size(translation, box_w, box_h)
             painter.setFont(font)
 
-            # 繪製半透明背景
-            pad = config.OVERLAY_PADDING
             rect = QRectF(
                 ocr_result.x - pad, ocr_result.y - pad,
-                ocr_result.w + pad * 2, ocr_result.h + pad * 2,
+                box_w, box_h,
             )
             painter.fillRect(rect, bg_color)
-
-            # 繪製翻譯文字
             painter.setPen(pen)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, translation)
+
+            if self._vertical:
+                # 垂直排列：逐字由上而下繪製，居中於框體
+                fm = QFontMetrics(font)
+                char_h = fm.height()
+                char_w = fm.horizontalAdvance("國")
+                total_h = char_h * len(translation)
+
+                # 垂直居中起始 y，水平居中 x
+                start_y = ocr_result.y - pad + (box_h - total_h) / 2
+                center_x = ocr_result.x - pad + (box_w - char_w) / 2
+
+                for j, ch in enumerate(translation):
+                    cy = start_y + j * char_h
+                    ch_w = fm.horizontalAdvance(ch)
+                    cx = center_x + (char_w - ch_w) / 2  # 每字水平微調居中
+                    painter.drawText(QRectF(cx, cy, char_w, char_h),
+                                     Qt.AlignmentFlag.AlignCenter, ch)
+            else:
+                painter.drawText(
+                    rect,
+                    Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                    translation,
+                )
 
         painter.end()
 

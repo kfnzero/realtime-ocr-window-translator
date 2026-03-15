@@ -78,6 +78,17 @@ def get_client_rect(hwnd: int) -> Optional[tuple[int, int, int, int]]:
         return get_window_rect(hwnd)
 
 
+def get_foreground_window() -> Optional[tuple[int, str]]:
+    """取得目前前景視窗的 (hwnd, title)，排除自身工具視窗。"""
+    hwnd = win32gui.GetForegroundWindow()
+    if not hwnd or not win32gui.IsWindow(hwnd):
+        return None
+    title = win32gui.GetWindowText(hwnd)
+    if not title:
+        return None
+    return (hwnd, title)
+
+
 def capture_window(hwnd: int) -> Optional[Image.Image]:
     """截取指定視窗的客戶區域（不含標題列），回傳 PIL.Image。"""
     rect = get_client_rect(hwnd)

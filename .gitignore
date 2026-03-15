@@ -4,3 +4,4 @@ __pycache__/
 *.log
 debug_*.png
 image.png
+ocr_debug/
